@@ -900,3 +900,20 @@ lib/l10n/app_localizations*.dart
 *firebase_options.dart
 !default_firebase_options.dart
 firebase.json
+# Self-built iOS app (TestFlight workflow): never commit signing material or a
+# personal Firebase config. The workflow writes these on the runner only.
+# Note: ios/config/*/GoogleService-Info.plist is tracked (upstream's values);
+# the workflow overwrites it on the runner, so don't commit a local swap.
+/GoogleService-Info.plist
+ios/Runner/GoogleService-Info.plist
+firebase_defines.json
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+ios/build/
+ios/fastlane/report.xml
+ios/fastlane/Preview.html
+ios/fastlane/screenshots
+ios/fastlane/test_output
+!ios/Gemfile.lock

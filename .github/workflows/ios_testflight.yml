@@ -1,0 +1,147 @@
+name: iOS TestFlight (self-hosted Firebase)
+
+# Builds the app with your own Firebase project and bundle ID and uploads it to
+# your own App Store Connect account for TestFlight internal testing.
+# Everything personal comes from repository secrets; see
+# ios/fastlane/SELF_HOSTED_BUILD.md for the list.
+#
+# TestFlight builds expire after 90 days, so a monthly scheduled run keeps a
+# fresh build installed. Run it by hand from the Actions tab at any time.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 9 1 * *" # 09:23 UTC on the 1st of every month
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    name: Build and upload to TestFlight
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      # Keep fastlane quiet and private in the public logs.
+      FASTLANE_OPT_OUT_USAGE: "1"
+      FASTLANE_SKIP_UPDATE_CHECK: "1"
+      FASTLANE_HIDE_CHANGELOG: "1"
+      FASTLANE_HIDE_TIMESTAMP: "1"
+      FASTLANE_DISABLE_ANIMATION: "1"
+      COCOAPODS_DISABLE_STATS: "true"
+    steps:
+      - name: Check that the secrets are set
+        env:
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+          MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
+        run: |
+          missing=0
+          for name in IOS_BUNDLE_ID APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64 \
+                      MATCH_GIT_URL MATCH_GIT_PRIVATE_KEY MATCH_PASSWORD GOOGLE_SERVICE_INFO_PLIST_BASE64; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - uses: actions/checkout@v4
+
+      - name: Set Xcode version
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "26.6.0"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: "3.44.9"
+          cache: true
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: ios
+
+      - name: Get Flutter dependencies
+        run: |
+          flutter pub get
+          flutter gen-l10n
+
+      - name: Write Firebase config from secret
+        env:
+          GOOGLE_SERVICE_INFO_PLIST_BASE64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_BASE64 }}
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+        run: |
+          set -euo pipefail
+          plist="ios/config/netknights/GoogleService-Info.plist"
+          # Replaces upstream's plist on this runner only; never committed.
+          printf '%s' "$GOOGLE_SERVICE_INFO_PLIST_BASE64" | base64 --decode > "$plist"
+          plutil -lint -s "$plist"
+
+          get() { plutil -extract "$1" raw -o - "$plist" 2>/dev/null || true; }
+          for key in API_KEY GOOGLE_APP_ID GCM_SENDER_ID PROJECT_ID STORAGE_BUCKET CLIENT_ID; do
+            value="$(get "$key")"
+            if [ -n "$value" ]; then echo "::add-mask::$value"; fi
+          done
+
+          if [ "$(get BUNDLE_ID)" != "$IOS_BUNDLE_ID" ]; then
+            echo "::error::BUNDLE_ID in the Firebase plist does not match the IOS_BUNDLE_ID secret"
+            exit 1
+          fi
+
+          defines="$RUNNER_TEMP/firebase_defines.json"
+          jq -n \
+            --arg apiKey "$(get API_KEY)" \
+            --arg appId "$(get GOOGLE_APP_ID)" \
+            --arg sender "$(get GCM_SENDER_ID)" \
+            --arg project "$(get PROJECT_ID)" \
+            --arg bucket "$(get STORAGE_BUCKET)" \
+            --arg client "$(get CLIENT_ID)" \
+            --arg bundle "$(get BUNDLE_ID)" \
+            '{FIREBASE_IOS_API_KEY: $apiKey, FIREBASE_IOS_APP_ID: $appId,
+              FIREBASE_IOS_MESSAGING_SENDER_ID: $sender, FIREBASE_IOS_PROJECT_ID: $project,
+              FIREBASE_IOS_STORAGE_BUCKET: $bucket, FIREBASE_IOS_CLIENT_ID: $client,
+              FIREBASE_IOS_BUNDLE_ID: $bundle}' > "$defines"
+          echo "FIREBASE_DEFINES_FILE=$defines" >> "$GITHUB_ENV"
+
+      - name: Drop the unused app group entitlement
+        # The iOS app has no widget extension, so the app group is unused, and
+        # an App ID without App Groups would reject the empty entitlement.
+        run: /usr/libexec/PlistBuddy -c "Delete :com.apple.security.application-groups" ios/Runner/Runner.entitlements || true
+
+      - name: Trust GitHub's SSH host key for the match repo
+        run: |
+          mkdir -p ~/.ssh
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
+
+      - name: Build, sign and upload with fastlane
+        working-directory: ios
+        env:
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+          MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+        run: bundle exec fastlane ios testflight_release
+
+      - name: Remove secrets from the runner
+        if: always()
+        run: |
+          rm -f "${FIREBASE_DEFINES_FILE:-/nonexistent}" ios/config/netknights/GoogleService-Info.plist
+          rm -rf ios/build/ipa
