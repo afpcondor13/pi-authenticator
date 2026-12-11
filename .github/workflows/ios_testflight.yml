@@ -33,6 +33,10 @@ jobs:
       FASTLANE_HIDE_TIMESTAMP: "1"
       FASTLANE_DISABLE_ANIMATION: "1"
       COCOAPODS_DISABLE_STATS: "true"
+      # Reading Xcode's build settings resolves Swift packages first, which
+      # takes far longer than fastlane's 3-second default on a fresh runner.
+      FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: "60"
+      FASTLANE_XCODEBUILD_SETTINGS_RETRIES: "3"
     steps:
       - name: Check that the secrets are set
         env:
@@ -141,7 +145,13 @@ jobs:
           MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
           MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
           MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
-        run: bundle exec fastlane ios testflight_release
+        # The signing certificate's name carries the account holder's legal
+        # name; keep it out of the public log.
+        shell: bash
+        run: |
+          set -o pipefail
+          bundle exec fastlane ios testflight_release 2>&1 \
+            | sed -E 's/((Apple|iPhone) (Distribution|Development|Developer)): [^(|]*/\1: [redacted] /g'
 
       - name: Remove secrets from the runner
         if: always()
