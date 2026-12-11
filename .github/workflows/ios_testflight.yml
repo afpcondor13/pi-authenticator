@@ -145,13 +145,14 @@ jobs:
           MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
           MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
           MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
-        # The signing certificate's name carries the account holder's legal
-        # name; keep it out of the public log.
+        # The signing certificate's name and organisation carry the account
+        # holder's legal name; keep them out of the public log.
         shell: bash
         run: |
           set -o pipefail
           bundle exec fastlane ios testflight_release 2>&1 \
-            | sed -E 's/((Apple|iPhone) (Distribution|Development|Developer)): [^(|]*/\1: [redacted] /g'
+            | sed -E -e 's/((Apple|iPhone) (Distribution|Development|Developer)): [^(|]*/\1: [redacted] /g' \
+                     -e 's/(\| *Organi[sz]ation *\| )[^|]*/\1[redacted] /'
 
       - name: Remove secrets from the runner
         if: always()
