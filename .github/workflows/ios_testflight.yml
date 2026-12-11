@@ -117,10 +117,13 @@ jobs:
               FIREBASE_IOS_BUNDLE_ID: $bundle}' > "$defines"
           echo "FIREBASE_DEFINES_FILE=$defines" >> "$GITHUB_ENV"
 
-      - name: Drop the unused app group entitlement
+      - name: Set entitlements for an App Store build
         # The iOS app has no widget extension, so the app group is unused, and
         # an App ID without App Groups would reject the empty entitlement.
-        run: /usr/libexec/PlistBuddy -c "Delete :com.apple.security.application-groups" ios/Runner/Runner.entitlements || true
+        # TestFlight builds use the production push environment.
+        run: |
+          /usr/libexec/PlistBuddy -c "Delete :com.apple.security.application-groups" ios/Runner/Runner.entitlements || true
+          /usr/libexec/PlistBuddy -c "Set :aps-environment production" ios/Runner/Runner.entitlements
 
       - name: Trust GitHub's SSH host key for the match repo
         run: |
