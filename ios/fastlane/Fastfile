@@ -1,0 +1,108 @@
+# Builds the app for your own App Store Connect account and uploads it to
+# TestFlight. Run by .github/workflows/ios_testflight.yml; see
+# ios/fastlane/SELF_HOSTED_BUILD.md for the secrets it needs.
+#
+# Nothing personal is stored in this file: the bundle ID, team ID, keys and
+# Firebase config all come from environment variables (GitHub secrets).
+
+default_platform(:ios)
+
+IOS_DIR = File.expand_path("..", __dir__)
+REPO_ROOT = File.expand_path("..", IOS_DIR)
+
+def required_env(name)
+  value = ENV[name].to_s
+  UI.user_error!("Missing required environment variable #{name}") if value.empty?
+  value
+end
+
+platform :ios do
+  desc "Build the netknights flavor, sign it with match and upload it to TestFlight"
+  lane :testflight_release do
+    bundle_id = required_env("IOS_BUNDLE_ID")
+    team_id = required_env("APPLE_TEAM_ID")
+
+    # Temporary keychain for this run; deleted with the runner.
+    setup_ci(force: true)
+
+    api_key = app_store_connect_api_key(
+      key_id: required_env("ASC_KEY_ID"),
+      issuer_id: required_env("ASC_ISSUER_ID"),
+      key_content: required_env("ASC_KEY_P8_BASE64"),
+      is_key_content_base64: true,
+      in_house: false
+    )
+
+    # Build numbers only have to grow within your own App Store Connect app.
+    build_number = latest_testflight_build_number(
+      api_key: api_key,
+      app_identifier: bundle_id,
+      initial_build_number: 0
+    ).to_i + 1
+
+    # Writes the Xcode config (flavor, build number, Firebase dart-defines)
+    # without building; the archive below compiles the Dart code.
+    Dir.chdir(REPO_ROOT) do
+      sh(
+        "flutter", "build", "ios", "--config-only", "--release",
+        "--flavor", "netknights",
+        "-t", "lib/mains/main_netknights.dart",
+        "--build-number", build_number.to_s,
+        "--dart-define-from-file", required_env("FIREBASE_DEFINES_FILE")
+      )
+    end
+
+    # One Apple Distribution certificate, created on the first run and then
+    # reused from the private match repo, so runs never pile up certificates.
+    # Profiles are renewed automatically when they expire or the App ID changes.
+    match(
+      type: "appstore",
+      app_identifier: bundle_id,
+      team_id: team_id,
+      api_key: api_key,
+      storage_mode: "git",
+      git_url: required_env("MATCH_GIT_URL"),
+      git_private_key: required_env("MATCH_GIT_PRIVATE_KEY"),
+      readonly: false,
+      verbose: false
+    )
+    profile_name = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING][bundle_id]
+
+    update_code_signing_settings(
+      path: File.join(IOS_DIR, "Runner.xcodeproj"),
+      use_automatic_signing: false,
+      team_id: team_id,
+      bundle_identifier: bundle_id,
+      profile_name: profile_name,
+      code_sign_identity: "Apple Distribution",
+      targets: ["Runner"],
+      build_configurations: ["Release-netknights"]
+    )
+
+    ipa_path = build_app(
+      workspace: File.join(IOS_DIR, "Runner.xcworkspace"),
+      scheme: "netknights",
+      configuration: "Release-netknights",
+      export_method: "app-store",
+      export_team_id: team_id,
+      export_options: {
+        signingStyle: "manual",
+        provisioningProfiles: { bundle_id => profile_name }
+      },
+      output_directory: File.join(IOS_DIR, "build", "ipa"),
+      output_name: "app.ipa",
+      silent: true,
+      suppress_xcode_output: true,
+      skip_profile_detection: true
+    )
+
+    upload_to_testflight(
+      api_key: api_key,
+      ipa: ipa_path,
+      skip_waiting_for_build_processing: true,
+      distribute_external: false
+    )
+
+    UI.success("Uploaded build #{build_number} to TestFlight")
+  end
+end

@@ -82,13 +82,26 @@ class DefaultFirebaseOptions {
     storageBucket: 'DEFAULT_FIREBASE_STORAGE_BUCKET',
   );
 
+  // The iOS values can be supplied at build time with --dart-define (or
+  // --dart-define-from-file), so a self-built app can use its own Firebase
+  // project without committing any project values. The iOS TestFlight
+  // workflow generates them from the GoogleService-Info.plist secret.
+  // Without them, the placeholders below are used, as before.
+  static const String _iosClientId = String.fromEnvironment('FIREBASE_IOS_CLIENT_ID');
+
   static const FirebaseOptions ios = FirebaseOptions(
-    apiKey: 'DEFAULT_FIREBASE_API_KEY',
-    appId: 'DEFAULT_FIREBASE_APP_ID',
-    messagingSenderId: 'DEFAULT_FIREBASE_MESSAGING_SENDER_ID',
-    projectId: 'DEFAULT_FIREBASE_PROJECT_ID',
-    storageBucket: 'DEFAULT_FIREBASE_STORAGE_BUCKET',
-    iosClientId: 'DEFAULT_FIREBASE_IOS_CLIENT_ID',
-    iosBundleId: 'DEFAULT_FIREBASE_IOS_BUNDLE_ID',
+    apiKey: String.fromEnvironment('FIREBASE_IOS_API_KEY', defaultValue: 'DEFAULT_FIREBASE_API_KEY'),
+    appId: String.fromEnvironment('FIREBASE_IOS_APP_ID', defaultValue: 'DEFAULT_FIREBASE_APP_ID'),
+    messagingSenderId: String.fromEnvironment(
+      'FIREBASE_IOS_MESSAGING_SENDER_ID',
+      defaultValue: 'DEFAULT_FIREBASE_MESSAGING_SENDER_ID',
+    ),
+    projectId: String.fromEnvironment('FIREBASE_IOS_PROJECT_ID', defaultValue: 'DEFAULT_FIREBASE_PROJECT_ID'),
+    storageBucket: String.fromEnvironment(
+      'FIREBASE_IOS_STORAGE_BUCKET',
+      defaultValue: 'DEFAULT_FIREBASE_STORAGE_BUCKET',
+    ),
+    iosClientId: _iosClientId == '' ? null : _iosClientId,
+    iosBundleId: String.fromEnvironment('FIREBASE_IOS_BUNDLE_ID', defaultValue: 'DEFAULT_FIREBASE_IOS_BUNDLE_ID'),
   );
 }
