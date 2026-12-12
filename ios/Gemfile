@@ -1,3 +1,6 @@
 source "https://rubygems.org"
 
 gem "fastlane", "~> 2.242"
+# Flutter calls `pod` while fastlane runs under `bundle exec`, where the
+# runner's own CocoaPods (installed for another Ruby) doesn't work.
+gem "cocoapods", "~> 1.17"
